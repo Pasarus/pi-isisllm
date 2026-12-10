@@ -257,9 +257,41 @@ describe("discoverModels", () => {
     expect(getDiscoveryState().capabilities).toContain("image input reported for");
   });
 
+  it("registers a newly served model with curated metadata and the gateway's own numbers", async () => {
+    // The shape captured from the live gateway on 2026-12-10, when qwen4-35b-a3b first appeared:
+    // 1M in/out on the listing, supports_vision true in model/info, nothing curated would guess.
+    const live = {
+      data: [
+        { id: "qwen3.8-flash-next", max_input_tokens: 262144, max_output_tokens: 262144 },
+        { id: "qwen4-35b-a3b", max_input_tokens: 1048576, max_output_tokens: 1048576 },
+      ],
+    };
+    const info = {
+      data: [
+        { model_name: "qwen3.8-flash-next", model_info: { supports_vision: true } },
+        { model_name: "qwen4-35b-a3b", model_info: { supports_vision: true } },
+      ],
+    };
+    const { fetchImpl } = routedFetch({
+      [MODELS_URL]: fetchJson(live),
+      [INFO_URL]: fetchJson(info),
+    });
+    const models = await discoverModels({ config: makeConfig(), env: envWithKey(), fetchImpl });
+    const byId = new Map(models.map((model) => [model.id, model]));
+    const qwen4 = byId.get("qwen4-35b-a3b");
+    expect(qwen4?.name).toBe("Qwen 4 35B A3B");
+    expect(qwen4?.reasoning).toBe(true);
+    expect(qwen4?.input).toEqual(["text", "image"]);
+    expect(qwen4?.contextWindow).toBe(1048576);
+    expect(qwen4?.maxTokens).toBe(1048576);
+    expect(qwen4?.compat?.thinkingFormat).toBe("qwen-chat-template");
+    // Retired ids are simply absent: the catalog is whatever this call reported.
+    expect(byId.has("qwen3-coder-next-4bit")).toBe(false);
+  });
+
   it("keeps curated image input when the gateway reports null (the real gateway shape)", async () => {
-    // The ISIS gateway answers supports_vision: null for every model, so presets.json is the only
-    // thing that knows qwen3.8-flash-next is served by a multimodal engine.
+    // The shape for ids LiteLLM does not know (not in its cost map): supports_vision stays null,
+    // so presets.json is the only thing that knows qwen3.8-flash-next has a multimodal engine.
     const nulls = {
       data: ["qwen3.8-flash-next", "qwen3.8-27b", "qwen3-coder-next", "qwen3-coder-next-4bit"].map(
         (model_name) => ({ model_name, model_info: { supports_vision: null } }),

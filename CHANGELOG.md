@@ -4,6 +4,40 @@ All notable changes to `pi-isisllm` are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.3.0
+
+### Added
+
+- **`qwen4-35b-a3b` is curated.** The gateway's Qwen 4 deployment (visible once the virtual key's
+  model access was widened) registers with its own 1 048 576 token window and the whole of it as the
+  output budget, plus `reasoning: true` and `input: ["text", "image"]`. Both
+  capabilities were measured on 2026-12-10 rather than guessed: the deployment accepts a 1×1 PNG,
+  emits `reasoning_content` by default, and stops doing so when
+  `chat_template_kwargs {enable_thinking: false}` is sent, which is exactly pi's
+  `qwen-chat-template` dialect. The token limits still come from `/v1/models`, so a re-tuned
+  deployment needs no edit here.
+- A `qwen4` reasoning pattern, so Qwen 4 ids the gateway starts serving tomorrow are registered as
+  reasoning-capable with the Qwen thinking format instead of the conservative `(unverified)`
+  defaults. It is bounded, so an unrelated `qwen40-mini` stays unguessed.
+
+### Changed
+
+- **`maxTokens` is the completion budget LiteLLM offers.** `clampMaxTokens` uses the deployment's
+  reported `max_output_tokens` (or a local override) whole, capped at `contextWindow` with a floor of
+  1024. pi puts `max_tokens` on the wire verbatim, and the gateway was measured answering `200` for
+  `max_tokens = 1048576` on a 1M window with an 8k prompt already in it, so what the gateway reports
+  is what pi asks for: `qwen4-35b-a3b` 1 048 576, `qwen3.8-flash-next` 262 144, the two 128K
+  deployments 131 072. If a deployment ever answers a context-length `400` late in a long session,
+  that measurement is what broke; pin a smaller `maxTokens` for that id in
+  `~/.pi/agent/settings/pi-isisllm.json`.
+- The ISIS gateway now vouches for image input itself: `/v1/model/info` reports
+  `model_info.supports_vision: true` for `qwen3.8-flash-next` and `qwen4-35b-a3b` (the admins set
+  the flag, which is the recommended fix for every client) and still `null` for the text-only ids,
+  so `/isisllm status` now reads
+  `image input: 2/4 · model/info: image input reported for 2/4 model(s)`. The README and
+  `AGENTS.md` describe the measured state, and `presets.json` keeps the hand-probed verdicts as the
+  fallback for gateways that say nothing.
+
 ## 0.2.0
 
 ### Added

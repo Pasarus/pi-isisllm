@@ -19,9 +19,10 @@
  * fail mid-task, which is worse than a text-only model the user opts into in their settings.
  *
  * Two invariants worth knowing:
- *  - `maxTokens` is always clamped to `contextWindow / 2`. Deployments report
- *    `max_output_tokens == max_input_tokens == contextWindow`, and pi needs room for the prompt in
- *    the same window.
+ *  - `maxTokens` is the completion budget the deployment offers: whatever LiteLLM reports as
+ *    `max_output_tokens` (or a local override), capped at `contextWindow` with a floor of 1024.
+ *    pi sends `max_tokens` verbatim, and the gateway takes a full-window budget — `200` for
+ *    `max_tokens = 1048576` on a 1M window with a prompt already inside it, measured 2026-12-10.
  *  - Unknown model ids get `(unverified)` in their display name so a wrong heuristic is visible
  *    instead of silently trusted.
  */
@@ -117,9 +118,17 @@ export function inferThinkingFormat(
   return undefined;
 }
 
-/** Clamp the completion budget into the shared context window. */
+/**
+ * The completion budget the deployment offers, capped at the context window.
+ *
+ * Whatever LiteLLM reports as `max_output_tokens` — or a local override — is what pi sends as
+ * `max_tokens`; the window is the outer bound and {@link MIN_MAX_TOKENS} the floor. The ISIS
+ * gateway takes a full-window budget without complaint (`200` for `max_tokens = 1048576` on a 1M
+ * window with an 8k prompt already in it). If a deployment ever answers a context-length `400` on
+ * long turns, that is the assumption that broke, and `maxTokens` needs pinning in the settings file.
+ */
 export function clampMaxTokens(maxTokens: number, contextWindow: number): number {
-  const ceiling = Math.max(MIN_MAX_TOKENS, Math.floor(contextWindow / 2));
+  const ceiling = Math.max(MIN_MAX_TOKENS, Math.floor(contextWindow));
   const lowerBounded = Math.max(MIN_MAX_TOKENS, Math.round(maxTokens));
   return Math.min(lowerBounded, ceiling);
 }
@@ -294,7 +303,8 @@ export function toPiModel(entry: GatewayModelEntry, context: MetadataContext): C
   const defaults = presets.defaults ?? {};
 
   // Token limits follow the deployment: what /v1/models reports wins over the curated fallback so
-  // a bumped context needs no code change. An explicit settings override still beats the gateway.
+  // a bumped context needs no code change. An explicit settings override still beats the gateway,
+  // and the window is the only bound on the completion budget (see `clampMaxTokens`).
   const contextWindow =
     override?.contextWindow ??
     entry.max_input_tokens ??

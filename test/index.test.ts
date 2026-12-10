@@ -351,7 +351,7 @@ describe("/isisllm", () => {
     reasoning: false,
     input: ["text", "image"],
     contextWindow: 262144,
-    maxTokens: 131072,
+    maxTokens: 262144,
     compat: { maxTokensField: "max_tokens" },
   };
 

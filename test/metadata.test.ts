@@ -32,6 +32,7 @@ describe("curated metadata", () => {
       { id: "qwen3-coder-next-4bit" },
       { id: "qwen3.8-27b" },
       { id: "qwen3.8-flash-next" },
+      { id: "qwen4-35b-a3b" },
     ],
     makeMetadataContext(),
   );
@@ -42,6 +43,7 @@ describe("curated metadata", () => {
       "qwen3-coder-next-4bit",
       "qwen3.8-27b",
       "qwen3.8-flash-next",
+      "qwen4-35b-a3b",
     ]);
     // Fallback limits: reported max_input/max_output_tokens always win when present.
     const curatedLimits: Record<string, [number, number]> = {
@@ -49,12 +51,14 @@ describe("curated metadata", () => {
       "qwen3-coder-next-4bit": [131072, 16384],
       "qwen3.8-27b": [131072, 16384],
       "qwen3.8-flash-next": [262144, 131072],
+      "qwen4-35b-a3b": [1048576, 1048576],
     };
     const curatedInput: Record<string, ["text"] | ["text", "image"]> = {
       "qwen3-coder-next": ["text"],
       "qwen3-coder-next-4bit": ["text"],
       "qwen3.8-27b": ["text"],
       "qwen3.8-flash-next": ["text", "image"],
+      "qwen4-35b-a3b": ["text", "image"],
     };
     for (const model of models) {
       expect(model.provider).toBe("isisllm");
@@ -79,7 +83,20 @@ describe("curated metadata", () => {
       "Qwen 3 Coder Next (4-bit)",
       "Qwen 3.8 27B (qwen38)",
       "Qwen 3.8 Flash Next",
+      "Qwen 4 35B A3B",
     ]);
+  });
+
+  it("gives the 1M deployment its whole window as the output budget", () => {
+    // Exactly what /v1/models reports for qwen4-35b-a3b: both fields equal the whole window, and
+    // the deployment answers 200 for max_tokens = 1048576 with a prompt already in the window.
+    const model = toPiModel(
+      { id: "qwen4-35b-a3b", max_input_tokens: 1048576, max_output_tokens: 1048576 },
+      makeMetadataContext(),
+    );
+    expect(model.contextWindow).toBe(1048576);
+    expect(model.maxTokens).toBe(1048576);
+    expect(model.name).toBe("Qwen 4 35B A3B");
   });
 });
 
@@ -113,13 +130,15 @@ describe("toPiModel", () => {
     });
   });
 
-  it("clamps an output limit that equals the context window", () => {
+  it("keeps a deployment's output limit that equals the context window", () => {
+    // The shape of almost every ISIS deployment: pi sends max_tokens verbatim and this gateway
+    // takes a full-window budget, so the reported number is used whole.
     const model = toPiModel(
       { id: "qwen3-tiny", max_input_tokens: 131072, max_output_tokens: 131072 },
       context(),
     );
     expect(model.contextWindow).toBe(131072);
-    expect(model.maxTokens).toBe(65536);
+    expect(model.maxTokens).toBe(131072);
   });
 
   it("falls back to defaults when the gateway reports no limits", () => {
@@ -136,7 +155,7 @@ describe("toPiModel", () => {
       context(),
     );
     expect(model.contextWindow).toBe(65536);
-    expect(model.maxTokens).toBe(32768);
+    expect(model.maxTokens).toBe(65536);
     expect(model.reasoning).toBe(true);
     expect(model.compat?.thinkingFormat).toBe("deepseek");
   });
@@ -147,7 +166,7 @@ describe("toPiModel", () => {
       context(),
     );
     expect(model.contextWindow).toBe(262144);
-    expect(model.maxTokens).toBe(131072);
+    expect(model.maxTokens).toBe(262144);
   });
 
   it("keeps curated limits when the gateway reports none", () => {
@@ -209,15 +228,34 @@ describe("heuristics", () => {
     for (const id of [
       "qwen3-next",
       "qwen3-coder-mini",
+      "qwen4-35b-a3b",
+      "qwen4.0-27b",
       "deepseek-v3",
       "llama-r1-distill",
       "a-thinking-model",
     ]) {
       expect(inferReasoning(id, presets.reasoningPatterns)).toBe(true);
     }
-    for (const id of ["llama-3.3-70b-instruct", "mistral-small-3", "gpt-4o", "phi-4"]) {
+    for (const id of [
+      "llama-3.3-70b-instruct",
+      "mistral-small-3",
+      "gpt-4o",
+      "phi-4",
+      "qwen40-mini",
+    ]) {
       expect(inferReasoning(id, presets.reasoningPatterns)).toBe(false);
     }
+  });
+
+  it("describes an uncurated qwen4 deployment like the family it belongs to", () => {
+    // A sibling the gateway starts serving tomorrow: reasoning on, qwen thinking dialect,
+    // still marked unverified because nobody curated it.
+    const model = toPiModel({ id: "qwen4-8b" }, makeMetadataContext());
+    expect(model.reasoning).toBe(true);
+    expect(model.compat?.thinkingFormat).toBe("qwen-chat-template");
+    expect(model.name).toBe("Qwen4 8b (unverified)");
+    // ...but an id that merely starts with the digits of another family stays unguessed.
+    expect(inferReasoning("qwen40-mini", presets.reasoningPatterns)).toBe(false);
   });
 
   it("maps thinking formats by family", () => {
@@ -262,11 +300,13 @@ describe("heuristics", () => {
     ).toBe(true);
   });
 
-  it("clamps the completion budget into the shared window", () => {
-    expect(clampMaxTokens(131072, 131072)).toBe(65536);
+  it("caps the completion budget at the context window and never below 1024", () => {
+    expect(clampMaxTokens(131072, 131072)).toBe(131072);
     expect(clampMaxTokens(10, 131072)).toBe(1024);
-    expect(clampMaxTokens(200000, 131072)).toBe(65536);
-    expect(clampMaxTokens(16384, 4096)).toBe(2048);
+    expect(clampMaxTokens(200000, 131072)).toBe(131072);
+    expect(clampMaxTokens(16384, 4096)).toBe(4096);
+    // A window smaller than the floor still gets the floor rather than a useless budget.
+    expect(clampMaxTokens(8192, 512)).toBe(1024);
   });
 });
 
@@ -387,10 +427,22 @@ describe("resolveInput", () => {
     });
   });
 
+  it("takes the gateway verdict for the qwen4 deployment in both directions", () => {
+    // qwen4-35b-a3b is curated image-capable after a direct probe, and the gateway now agrees
+    // (model_info.supports_vision: true). A reconfigured, text-only engine outranks both.
+    const ctx = makeMetadataContext({}, { "qwen4-35b-a3b": { image: false } });
+    expect(resolveInput({ id: "qwen4-35b-a3b" }, ctx)).toEqual({
+      input: ["text"],
+      source: "gateway",
+    });
+    expect(
+      resolveInput({ id: "qwen4-35b-a3b", capabilities: { image: true } }, makeMetadataContext()),
+    ).toEqual({ input: ["text", "image"], source: "gateway" });
+  });
+
   it('keeps a curated "yes" when the gateway reports nothing', () => {
-    // The real state of the ISIS gateway: supports_vision is null for these ids because they are
-    // not in LiteLLM's cost map, so presets.json is the only thing that knows flash-next is served
-    // by a multimodal engine.
+    // The shape for an id the gateway declines to vouch for (supports_vision null: not in
+    // LiteLLM's cost map), where presets.json is what knows flash-next has a multimodal engine.
     const ctx = makeMetadataContext({}, { "qwen3.8-flash-next": {} });
     expect(resolveInput({ id: "qwen3.8-flash-next" }, ctx)).toEqual({
       input: ["text", "image"],
@@ -471,7 +523,8 @@ describe("buildModels", () => {
       "qwen3-vl-32b",
     ]);
     const vl = models.find((model) => model.id === "qwen3-vl-32b");
-    expect(vl?.maxTokens).toBe(131072);
+    // The listing reports 262144 in and out: pi may ask for the whole window.
+    expect(vl?.maxTokens).toBe(262144);
     expect(vl?.name).toBe("Qwen3 Vl 32b (unverified)");
   });
 

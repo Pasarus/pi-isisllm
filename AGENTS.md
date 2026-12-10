@@ -120,9 +120,9 @@ string `"undefined"`), which is why `performance/noDelete` is off for `test/**` 
   already serving (name, `reasoning`, `input`, token fallbacks). Keep it that way.
 - **Token limits follow the deployment.** `contextWindow`/`maxTokens` resolve as settings override →
   gateway `max_input_tokens`/`max_output_tokens` → preset fallback → bundled defaults, because
-  deployments get bumped without anyone editing this repo. Both token fields are then clamped
-  (see below). Every other field keeps the ordinary defaults → preset → override order — except
-  `input`, see the next bullet.
+  deployments get bumped without anyone editing this repo. The completion budget is then capped at
+  the window (see below). Every other field keeps the ordinary defaults → preset → override order —
+  except `input`, see the next bullet.
 - **Image input comes from the gateway, never from a guess.** `resolveInput()` in `metadata.ts`
   resolves as settings override → what the gateway reported → preset → `["text"]`. Capability data
   is read from the `/v1/models` entry (`supports_vision`, `supports_image_input`, or a modality list
@@ -171,9 +171,12 @@ string `"undefined"`), which is why `performance/noDelete` is off for `test/**` 
   counts `provider.getModels()` and adds a `N/M selectable right now` note instead.
 - **Pass the signal to every fetch.** `RefreshModelsContext.signal` is always present; our own
   `AbortController` deadline wraps it in `discovery.ts`/`index.ts`.
-- **`maxTokens` is always clamped to `contextWindow / 2`** (`clampMaxTokens`), minimum 1024.
-  Several deployments report `max_output_tokens == max_input_tokens == 131072`, and prompt plus
-  completion share the window.
+- **`maxTokens` is what LiteLLM offers, capped at `contextWindow`** (`clampMaxTokens`, floor 1024).
+  pi sends `max_tokens` verbatim — it reserves nothing for the prompt — and deployments report
+  `max_output_tokens == max_input_tokens == contextWindow`, so the reported number is used whole.
+  Measured 2026-12-10: the gateway answers `200` for `max_tokens = 1048576` on a 1M window with a
+  prompt already inside it. If a deployment starts answering a context-length `400` on long turns,
+  that measurement is what broke — users pin a smaller `maxTokens` in their settings file meanwhile.
 - **Unknown ids keep the `(unverified)` name suffix.** `index.ts` derives curated/unverified counts
   from that suffix — don't rename it casually, and don't strip it in overrides without a reason.
 - **Every `.ts` file starts with the two SPDX lines** (`AGPL-3.0-or-later`, copyright Samuel
@@ -202,7 +205,7 @@ string `"undefined"`), which is why `performance/noDelete` is off for `test/**` 
      `input` invariant). Write `["text"]` to record a verified text-only deployment; add `"image"`
      only when the gateway vouches for it or you verified an image request succeeds.
    - `contextWindow` / `maxTokens` — fallbacks only: the gateway's reported limits win, so these are
-     what users get when `/v1/models` omits them. Keep `maxTokens` at most half of `contextWindow`.
+     what users get when `/v1/models` omits them. `maxTokens` may go up to `contextWindow`.
    - `compat.maxTokensField` — `"max_tokens"` for vLLM/LiteLLM (`max_completion_tokens` is rejected).
    - `compat.thinkingFormat` — chat-template dialect used to toggle thinking, e.g.
      `"qwen-chat-template"`; omit for models pi can auto-detect.
@@ -225,17 +228,28 @@ string `"undefined"`), which is why `performance/noDelete` is off for `test/**` 
   auth error; pi keeps showing whatever it had cached. Our virtual key is restricted to
   `llm_api_routes` yet is allowed to call `/v1/model/info` today (verified 2026-11-03); that is a
   LiteLLM permission that could change, hence the graceful degradation.
-- `max_output_tokens` frequently equals the context window (see the clamp invariant), and some
-  models report no limits at all.
+- `max_output_tokens` frequently equals the context window, and pi sends it verbatim (see the
+  `maxTokens` invariant), so a full-window budget is normal here. Some models report no limits at all.
 - `/v1/models` carries **no** capability data: no reasoning flag, no modalities, no cost. Cost is
   always `0` here. `{baseUrl}/model/info` *does* carry `supports_vision`, but it is `null` for
   custom vLLM deployments whose upstream ids are not in LiteLLM's cost map — measured on the ISIS
-  gateway: **every flag is `null`, so nothing there makes a model image-capable**; `presets.json`
-  carries what was probed by hand (`qwen3.8-flash-next` on a multimodal engine, `qwen3.8-27b` and
-  `qwen3-coder-next` refusing image content). Deployments get reconfigured under us — flash-next
+  gateway on 2026-11-03 **every flag was `null`, so nothing there made a model image-capable**; the
+  admins have since set it, and 2026-12-10 measures `supports_vision: true` for
+  `qwen3.8-flash-next` and `qwen4-35b-a3b` with `null` still for `qwen3-coder-next` /`qwen3.8-27b`.
+  `presets.json` keeps what was probed by hand (`qwen3.8-flash-next` on a multimodal engine,
+  `qwen3.8-27b` and `qwen3-coder-next` refusing image content, `qwen4-35b-a3b` accepting a 1×1 PNG
+  and emitting `reasoning_content` that `chat_template_kwargs {enable_thinking: false}` silences).
+  Deployments get reconfigured under us — flash-next
   answered `At most 0 image(s) may be provided` and then `200` on the same payload minutes apart,
   once the admin enabled images — so re-probe before trusting a stored verdict, and prefer asking
   the admins to set `model_info.supports_vision` in the LiteLLM config, which every client then sees.
+- A model that "does not appear" is almost always the gateway, not this extension: `/v1/models`
+  lists only what *this key* may see, so check that endpoint with the key first (see *Commands*
+  above). A routing probe cannot tell you more: chatting to an
+  undeployed id and to a deployed-but-disallowed id both answer
+  `403 The requested model '…' is not available for this API key, or the model name is invalid`
+  (measured 2026-12-10, when `qwen4-35b-a3b` only appeared after the key's model access was fixed).
+  To prove the pipeline itself works, serve the id from the fake gateway below.
 - pi composes `~/.pi/agent/models.json` *above* this provider (`composeModelProvider` →
   `applyModelsJson`): same-id entries replace the discovered definitions, and extra ids are
   appended — so a stale block can pin `baseUrl`/`compat`/token limits and resurrect retired models.
