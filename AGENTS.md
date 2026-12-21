@@ -21,10 +21,14 @@ index.ts      extension factory: createProvider(...) → pi.registerProvider(pro
    │                 fetchGatewayCapabilities(): best-effort GET {baseUrl}/model/info
    │                 probeImageSupport(): opt-in POST {baseUrl}/chat/completions capability probe
    │                 discoverModels(): key resolution → fetch → metadata → in-memory state
-   ├─ metadata.ts    pure functions: toPiModel(), buildModels(), resolveInput()
+   ├─ metadata.ts    pure functions: toPiModel(), buildModels(), resolveInput(), buildDecisionModels()
    │                 live token limits + gateway image capability → preset metadata → local
    │                 overrides, + clamping
-   └─ presets.json   metadata for known ids + defaults, exclude/reasoning/thinkingFormat patterns
+   └─ presets.json   metadata for known ids + defaults, exclude/reasoning/thinkingFormat patterns,
+                     decisions (curated System One classifier ids)
+systemone.ts  self-contained System One classifier client (POST {baseUrl}/systemone) — pi does not
+              expose its canonical classifier implementation to extensions; text-only, single
+              attempt, error ClassifierResult instead of throws
 config.ts     env + ~/.pi/agent/settings/pi-isisllm.json + presets → IsisllmConfig
 types.ts      shared shapes (no runtime imports beyond pi types)
 test/         vitest suites + fixtures/models.json, fixtures/model-info.json (captured real responses)
@@ -116,8 +120,22 @@ string `"undefined"`), which is why `performance/noDelete` is off for `test/**` 
   `presets.json` is metadata only. Offline starts still work because *pi* restores the persisted
   catalog; `modelSource()` labels that state `cached` (vs `live` after our own fetch, `none` when
   nothing has been discovered).
-- **`presets.json` never registers a model.** Its `models` map only decorates ids the gateway is
-  already serving (name, `reasoning`, `input`, token fallbacks). Keep it that way.
+- **`presets.json` never registers a chat model.** Its `models` map only decorates ids the gateway is
+  already serving (name, `reasoning`, `input`, token fallbacks). Keep it that way. The one
+  exception is the `decisions` section — see the next bullet — which registers classifier-typed
+  models, never chat ones.
+- **Decision models are curated registrations, and the protocol lives in-repo.** The `decisions`
+  section of `presets.json` lists the gateway's System One ids (`nemotron-3.5-decision-8b` today).
+  Each id is excluded from the chat catalog unconditionally (they generate no text) and registered
+  on the provider as `type: "classifier"`, `api: "typesafe-system-one"` models; they ride every
+  discovery refresh alongside the live chat models. The classifier implementation is
+  `systemone.ts`, not pi's: pi's virtual-module surface for extension imports exposes no `/api/*`
+  subpaths and its extension view exports no classifier factory, but `composeModelProvider()`
+  uses whatever `classifiers` map an extension supplies, verbatim. Deliberate simplifications,
+  all safe for a self-hosted text-only decision model: no image formats, single attempt (the
+  caller's breaker/defer is the retry policy), error `ClassifierResult` instead of throws, usage
+  reported unpriced. If a vision decision model is ever curated, the image formats must be added
+  to `systemone.ts` first — it refuses images on text-only models.
 - **Token limits follow the deployment.** `contextWindow`/`maxTokens` resolve as settings override →
   gateway `max_input_tokens`/`max_output_tokens` → preset fallback → bundled defaults, because
   deployments get bumped without anyone editing this repo. The completion budget is then capped at
@@ -212,9 +230,13 @@ string `"undefined"`), which is why `performance/noDelete` is off for `test/**` 
    - Optional `thinkingLevelMap` to map pi's levels onto provider values.
 3. If the id looks non-chat but shouldn't be excluded, add a `models` entry (curated and
    overridden ids bypass `exclude`), or adjust `exclude`.
-4. Add/adjust a case in `test/metadata.test.ts`, update `CHANGELOG.md`, and bump `package.json`
+4. For a **System One decision model** (typed questions, probabilities, no generated text), add an
+   entry to `presets.json` → `decisions` instead: `{ "id", "name"?, "contextWindow"? }`. It is
+   excluded from the chat catalog automatically and registered as a pi classifier model; no
+   `models` entry, and no gateway-side change beyond serving the id.
+5. Add/adjust a case in `test/metadata.test.ts`, update `CHANGELOG.md`, and bump `package.json`
    `version` in the same commit.
-5. Local-only experiment instead of a PR: put the same metadata under `models` in
+6. Local-only experiment instead of a PR: put the same metadata under `models` in
    `~/.pi/agent/settings/pi-isisllm.json`.
 
 ## Gateway gotchas

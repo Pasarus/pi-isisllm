@@ -4,7 +4,7 @@ All notable changes to `pi-isisllm` are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## 0.4.0
 
 ### Added
 
@@ -18,6 +18,9 @@ All notable changes to `pi-isisllm` are documented here. The format follows
   that gates, triages or routes work by judgement, calling
   `findOfType("classifier", "isisllm", <id>)` and `classify()`. The classifier models ride along
   on every discovery refresh, so they survive the live-only catalog replacing its chat models.
+  The wire protocol is implemented in-repo (`systemone.ts`): pi's virtual-module surface does not
+  expose its canonical classifier implementation to extensions, but provider composition uses
+  whatever `classifiers` map an extension supplies, verbatim.
 
 ## 0.3.0
 
