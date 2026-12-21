@@ -13,6 +13,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import {
+  type DecisionModelMetadata,
   type IsisllmConfig,
   type IsisllmSettings,
   type ModelMetadata,
@@ -31,6 +32,7 @@ export const FALLBACK_PRESETS: PresetsFile = {
   reasoningPatterns: [],
   thinkingFormats: [],
   models: {},
+  decisions: [],
 };
 
 /** Strip trailing slashes so `{baseUrl}/models` is well-formed. */
@@ -162,6 +164,31 @@ export function loadPresets(): { presets: PresetsFile; warnings: string[] } {
   return presetsCache;
 }
 
+/** Validate `presets.decisions`: drop malformed entries with a warning, normalise the rest. */
+function normalizeDecisions(
+  list: PresetsFile["decisions"],
+  warnings: string[],
+): DecisionModelMetadata[] {
+  if (!Array.isArray(list)) return [];
+  const out: DecisionModelMetadata[] = [];
+  for (const entry of list) {
+    if (!entry || typeof entry !== "object" || typeof entry.id !== "string" || !entry.id.trim()) {
+      warnings.push("ignoring presets decisions entry: expected an object with a non-empty id");
+      continue;
+    }
+    out.push({
+      id: entry.id.trim(),
+      ...(typeof entry.name === "string" && entry.name.trim() ? { name: entry.name.trim() } : {}),
+      ...(typeof entry.contextWindow === "number" &&
+      Number.isFinite(entry.contextWindow) &&
+      entry.contextWindow > 0
+        ? { contextWindow: entry.contextWindow }
+        : {}),
+    });
+  }
+  return out;
+}
+
 /** Merge env, settings file and presets into the effective configuration. */
 export function loadConfig(
   options: { env?: NodeJS.ProcessEnv; settingsPath?: string } = {},
@@ -171,6 +198,7 @@ export function loadConfig(
   const { settings, warnings: settingsWarnings } = loadSettings(settingsPath);
   const { presets, warnings: presetWarnings } = loadPresets();
   const baseUrl = normalizeBaseUrl(env.ISISLLM_BASE_URL ?? settings.baseUrl ?? DEFAULT_BASE_URL);
+  const warnings = [...settingsWarnings, ...presetWarnings];
 
   return {
     baseUrl,
@@ -180,7 +208,8 @@ export function loadConfig(
     presets,
     settings,
     settingsPath,
-    warnings: [...settingsWarnings, ...presetWarnings],
+    decisions: normalizeDecisions(presets.decisions, warnings),
+    warnings,
   };
 }
 

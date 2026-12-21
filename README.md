@@ -191,6 +191,28 @@ with no change here. If instead the gateway is wrong, pin it yourself:
 { "models": { "qwen3-vl-32b": { "input": ["text", "image"] } } }
 ```
 
+### Decision models
+
+Some gateway deployments are not chat models at all: System One decision models (Jev class) read a
+state and typed questions and return option probabilities — they generate no text, so selecting one
+in `/model` and chatting with it would fail. The extension keeps them out of the chat catalog and
+registers them as pi **classifier** models instead, on the same `isisllm` provider and with the
+same credentials.
+
+Which ids are decision models is curated in `presets.json` under `decisions`:
+
+```json
+{ "decisions": [ { "id": "nemotron-3.5-decision-8b", "name": "Nemotron 3.5 Decision 8B", "contextWindow": 131072 } ] }
+```
+
+Each entry is excluded from discovery's chat catalog unconditionally (even if it also carries chat
+metadata) and surfaces as a `type: "classifier"`, `api: "typesafe-system-one"` model, so anything
+that judges through pi's model registry can use it: `findOfType("classifier", "isisllm", <id>)`
+resolves the model and `classify()` runs against it — for example as a fast classifier for gating,
+triaging or routing decisions. Add an entry
+when the platform serves a new decision model; `contextWindow` defaults to
+`defaults.contextWindow`.
+
 ### Fixing or curating a model without forking
 
 Put an override in `~/.pi/agent/settings/pi-isisllm.json`. This is your layer: it wins over the

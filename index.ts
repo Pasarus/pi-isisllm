@@ -16,12 +16,14 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Model } from "@earendil-works/pi-ai";
+import { typesafeSystemOneApi } from "@earendil-works/pi-ai/api/typesafe-system-one.lazy";
 import { createProvider, openAICompletionsApi } from "@earendil-works/pi-ai/compat";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { createApiKeyAuth, hasEnvApiKey } from "./auth.js";
 import { loadConfig } from "./config.js";
 import { discoverModels, getDiscoveryState, recordDiscoveryError } from "./discovery.js";
+import { buildDecisionModels } from "./metadata.js";
 import type { ChatModel } from "./types.js";
 import { type IsisllmConfig, type ModelSource, PROVIDER_ID, PROVIDER_NAME } from "./types.js";
 
@@ -238,23 +240,37 @@ export default async function (pi: ExtensionAPI): Promise<void> {
     seed = await discoverModels({ config, timeoutMs: SEED_TIMEOUT_MS }).catch(() => []);
   }
 
+  // Curated System One decision models (presets.json `decisions`). Discovery keeps their ids
+  // out of the chat catalog; they are registered here on the SAME provider — same base URL,
+  // same auth — as pi `classifier` models, so decision-judging extensions (e.g.
+  // pi-permission-classifier's quick judge) find them via findOfType("classifier", ...).
+  const decisionModels = buildDecisionModels(config.decisions, {
+    baseUrl: config.baseUrl,
+    presets: config.presets,
+  });
+
   const provider = createProvider<"openai-completions">({
     id: PROVIDER_ID,
     name: PROVIDER_NAME,
     baseUrl: config.baseUrl,
     auth: { apiKey: createApiKeyAuth(config) },
-    // Live-only catalog: what the gateway reported, never a hand-written list.
-    models: seed,
+    // Live-only catalog: what the gateway reported, never a hand-written list. The curated
+    // decision models are the one deliberate exception: they are listed regardless, because
+    // they are what the platform curates, not what happens to be serving today.
+    models: [...seed, ...decisionModels],
     api: openAICompletionsApi(),
+    classifiers: { "typesafe-system-one": typesafeSystemOneApi() },
     fetchModels: async (context) => {
       const credential = context.credential;
       const storedApiKey = credential?.type === "api_key" ? credential.key : undefined;
-      return discoverModels({
+      const discovered = await discoverModels({
         config,
         ...(storedApiKey ? { storedApiKey } : {}),
         signal: context.signal,
         baseUrl: context.baseUrl ?? config.baseUrl,
       });
+      // The refresh overlay replaces the catalog, so the classifiers ride along every pass.
+      return [...discovered, ...decisionModels];
     },
   });
 
@@ -264,17 +280,21 @@ export default async function (pi: ExtensionAPI): Promise<void> {
   let notifiedMissingKey = false;
 
   /**
-   * Registered models, i.e. what this extension contributed. `getAvailable()` is narrower: pi
-   * hides models whose provider has no usable credentials, so it would read "0 models" while
-   * the user is still signing in.
+   * Registered CHAT models, i.e. what this extension contributed to `/model`. Classifier
+   * models are registered on the provider too but never appear there; they are reached
+   * through the registry's classifier lookup, not the model picker. `getAvailable()` is
+   * narrower: pi hides models whose provider has no usable credentials, so it would read
+   * "0 models" while the user is still signing in.
    */
-  const catalog = (): Model<string>[] => [...provider.getModels()];
+  const isChatModel = (model: { type?: string }): boolean => model.type !== "classifier";
+  const catalog = (): Model<string>[] =>
+    provider.getModels().filter(isChatModel) as Model<string>[];
 
   const availabilityNote = (services: Services): string | undefined => {
     const available = services.modelRegistry
       .getAvailable()
-      .filter((model) => model.provider === PROVIDER_ID).length;
-    const registered = provider.getModels().length;
+      .filter((model) => model.provider === PROVIDER_ID && isChatModel(model)).length;
+    const registered = catalog().length;
     return available < registered
       ? `  ${available}/${registered} selectable right now — the rest stay hidden until an API key is configured`
       : undefined;

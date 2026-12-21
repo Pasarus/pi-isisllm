@@ -28,6 +28,7 @@ export function makeConfig(
     presets,
     settings,
     settingsPath: "/nonexistent/settings/pi-isisllm.json",
+    decisions: presets.decisions ?? [],
     warnings: [],
   };
   return { ...config, ...overrides };
@@ -43,6 +44,7 @@ export function makeMetadataContext(
     presets: config.presets,
     overrides: config.settings.models,
     excludeExtra: config.settings.exclude,
+    decisionIds: config.decisions.map((decision) => decision.id),
     ...(capabilities ? { capabilities } : {}),
   };
 }

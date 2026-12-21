@@ -111,4 +111,14 @@ describe("loadConfig", () => {
     expect(config.apiKeyEnv).toBe("ISISLLM_API_KEY");
     expect(config.timeoutMs).toBe(8000);
   });
+
+  it("exposes the curated decision models from presets", () => {
+    const path = settingsFileWith("{}");
+    const config = loadConfig({ env: {}, settingsPath: path });
+    expect(config.decisions).toContainEqual({
+      id: "nemotron-3.5-decision-8b",
+      name: "Nemotron 3.5 Decision 8B",
+      contextWindow: 131072,
+    });
+  });
 });

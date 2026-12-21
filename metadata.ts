@@ -27,8 +27,10 @@
  *    instead of silently trusted.
  */
 
+import type { ClassifierModel } from "@earendil-works/pi-ai";
 import type {
   ChatModel,
+  DecisionModelMetadata,
   GatewayCapabilities,
   GatewayModelEntry,
   ModelInput,
@@ -50,6 +52,12 @@ export interface MetadataContext {
   overrides?: Record<string, ModelMetadata>;
   /** Extra non-chat patterns from the local settings file. */
   excludeExtra?: string[];
+  /**
+   * Ids curated as System One decision models. They are never registered as chat models —
+   * they generate no text — so they are excluded from the chat catalog unconditionally and
+   * surface instead as pi `classifier` models (see `buildDecisionModels`).
+   */
+  decisionIds?: string[];
   /**
    * Capability verdicts from the gateway's model-info endpoint, keyed by the public model id.
    * Absent (or a missing key) when the endpoint was not asked or said nothing.
@@ -78,14 +86,42 @@ function anyMatch(patterns: (string | undefined)[] | undefined, id: string): boo
 
 /**
  * Should this id be registered at all? Non-chat deployments (embeddings, TTS, image models, …)
- * are filtered out, but a curated or locally overridden id always survives.
+ * are filtered out, but a curated or locally overridden id always survives. Decision ids are
+ * the exception in the other direction: curated decision models are ALWAYS excluded here, even
+ * if they also carry chat metadata — they belong to the classifier catalog, not the chat one.
  */
 export function isExcluded(
   id: string,
-  context: Pick<MetadataContext, "presets" | "overrides" | "excludeExtra">,
+  context: Pick<MetadataContext, "presets" | "overrides" | "excludeExtra" | "decisionIds">,
 ): boolean {
+  if (context.decisionIds?.includes(id)) return true;
   if (context.presets.models?.[id] || context.overrides?.[id]) return false;
   return anyMatch([...(context.presets.exclude ?? []), ...(context.excludeExtra ?? [])], id);
+}
+
+/**
+ * Pi `classifier` model for each curated decision id. Registered on the provider alongside the
+ * chat models (same provider, same auth) so pi's model registry finds them through
+ * `findOfType("classifier", PROVIDER_ID, id)` — the lookup pi-permission-classifier's quick
+ * judge uses. Text-only: the models behind these ids answer typed questions, they take no
+ * images, and they generate no text.
+ */
+export function buildDecisionModels(
+  decisions: DecisionModelMetadata[],
+  context: Pick<MetadataContext, "baseUrl" | "presets">,
+): ClassifierModel<"typesafe-system-one">[] {
+  const fallbackWindow = context.presets.defaults?.contextWindow ?? DEFAULT_CONTEXT_WINDOW;
+  return decisions.map((decision) => ({
+    type: "classifier" as const,
+    id: decision.id,
+    name: decision.name ?? prettifyName(decision.id),
+    api: "typesafe-system-one" as const,
+    provider: PROVIDER_ID,
+    baseUrl: context.baseUrl,
+    input: ["text"] as ModelInput[],
+    cost: { ...ZERO_COST },
+    contextWindow: decision.contextWindow ?? fallbackWindow,
+  }));
 }
 
 /** "llama-3.3-70b-instruct" → "Llama 3.3 70b Instruct". Only used for ids nobody curated. */

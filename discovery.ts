@@ -473,6 +473,7 @@ export async function discoverModels(options: DiscoverOptions): Promise<ChatMode
               presets: config.presets,
               overrides: config.settings.models,
               excludeExtra: config.settings.exclude,
+              decisionIds: config.decisions.map((decision) => decision.id),
             }),
         )
         .map((entry) => entry.id);
@@ -493,6 +494,7 @@ export async function discoverModels(options: DiscoverOptions): Promise<ChatMode
       presets: config.presets,
       overrides: config.settings.models,
       excludeExtra: config.settings.exclude,
+      decisionIds: config.decisions.map((decision) => decision.id),
       capabilities,
     });
     recordDiscoverySuccess(models.length, notes.filter(Boolean).join(" · ") || null);

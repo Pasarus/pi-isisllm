@@ -58,6 +58,21 @@ export interface ModelMetadata {
   compat?: OpenAICompletionsCompat;
 }
 
+/**
+ * One curated System One decision model (Jev class) served by the gateway. Decision ids are
+ * kept out of the chat catalog and instead registered on the provider as pi `classifier`
+ * models, so anything that consults a decision model through pi's model registry — e.g.
+ * pi-permission-classifier's quick judge — can find them under this provider.
+ */
+export interface DecisionModelMetadata {
+  /** Public model id, exactly as the gateway's `GET /v1/models` reports it. */
+  id: string;
+  /** Display name. Defaults to a prettified id. */
+  name?: string;
+  /** Read budget in tokens. Defaults to `defaults.contextWindow`. */
+  contextWindow?: number;
+}
+
 /** Defaults and heuristics bundled in `presets.json`. */
 export interface PresetsFile {
   /** Documentation lines for contributors; ignored at runtime. */
@@ -77,6 +92,11 @@ export interface PresetsFile {
   }[];
   /** Curated metadata per model id. */
   models?: Record<string, ModelMetadata>;
+  /**
+   * Curated System One decision models. Each id is excluded from the chat catalog and
+   * registered on the provider as a `classifier` model instead.
+   */
+  decisions?: DecisionModelMetadata[];
 }
 
 /** Optional per-user overrides in `~/.pi/agent/settings/pi-isisllm.json`. */
@@ -115,6 +135,8 @@ export interface IsisllmConfig {
   presets: PresetsFile;
   settings: IsisllmSettings;
   settingsPath: string;
+  /** Validated `presets.decisions` entries; registered as pi classifier models. */
+  decisions: DecisionModelMetadata[];
   /** Settings/preset problems worth showing in `/isisllm status`. */
   warnings: string[];
 }

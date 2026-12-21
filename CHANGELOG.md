@@ -4,6 +4,21 @@ All notable changes to `pi-isisllm` are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Added
+
+- **System One decision models are registered as pi classifier models.** A new `decisions` section
+  in `presets.json` curates the gateway's decision-model ids (first entry:
+  `nemotron-3.5-decision-8b`, the platform's Nemotron 3.5 Decision 8B deployment). Each id is
+  excluded from the discovered chat catalog unconditionally — they generate no text, so chatting
+  with one would fail — and registered on the `isisllm` provider as a `type: "classifier"`,
+  `api: "typesafe-system-one"` model, with the provider's existing credentials. Anything that
+  resolves classifier models through pi's registry can then use them — for example an extension
+  that gates, triages or routes work by judgement, calling
+  `findOfType("classifier", "isisllm", <id>)` and `classify()`. The classifier models ride along
+  on every discovery refresh, so they survive the live-only catalog replacing its chat models.
+
 ## 0.3.0
 
 ### Added

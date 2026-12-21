@@ -3,6 +3,7 @@
 
 import { describe, expect, it } from "vitest";
 import {
+  buildDecisionModels,
   buildModels,
   clampMaxTokens,
   extractModelInfoCapabilities,
@@ -535,5 +536,53 @@ describe("buildModels", () => {
 
   it("registers nothing when the gateway reports nothing", () => {
     expect(buildModels([], context())).toEqual([]);
+  });
+});
+
+describe("decision models", () => {
+  it("excludes curated decision ids from the chat catalog, even with curated chat metadata", () => {
+    const ctx = { ...context(), decisionIds: ["nemotron-3.5-decision-8b"] };
+    expect(isExcluded("nemotron-3.5-decision-8b", ctx)).toBe(true);
+    // …and the exclusion wins over a curated `models` entry for the same id.
+    const curated = {
+      ...ctx,
+      presets: { ...ctx.presets, models: { "nemotron-3.5-decision-8b": { name: "x" } } },
+    };
+    expect(isExcluded("nemotron-3.5-decision-8b", curated)).toBe(true);
+    // Other ids are unaffected.
+    expect(isExcluded("qwen4-35b-a3b", ctx)).toBe(false);
+  });
+
+  it("drops decision ids from buildModels output", () => {
+    const entries: GatewayModelEntry[] = [
+      { id: "nemotron-3.5-decision-8b" },
+      { id: "qwen4-35b-a3b" },
+    ];
+    const ids = buildModels(entries, context()).map((model) => model.id);
+    expect(ids).toContain("qwen4-35b-a3b");
+    expect(ids).not.toContain("nemotron-3.5-decision-8b");
+  });
+
+  it("builds pi classifier models with curated names, zero cost and text-only input", () => {
+    const [model] = buildDecisionModels(
+      [{ id: "nemotron-3.5-decision-8b", name: "Nemotron 3.5 Decision 8B", contextWindow: 131072 }],
+      context(),
+    );
+    expect(model).toMatchObject({
+      type: "classifier",
+      id: "nemotron-3.5-decision-8b",
+      name: "Nemotron 3.5 Decision 8B",
+      api: "typesafe-system-one",
+      provider: "isisllm",
+      input: ["text"],
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+      contextWindow: 131072,
+    });
+  });
+
+  it("falls back to a prettified name and the presets default window", () => {
+    const [model] = buildDecisionModels([{ id: "some-decision-model" }], context());
+    expect(model?.name).toBe(prettifyName("some-decision-model"));
+    expect(model?.contextWindow).toBe(131072);
   });
 });
