@@ -16,7 +16,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Model } from "@earendil-works/pi-ai";
-import { typesafeSystemOneApi } from "@earendil-works/pi-ai/api/typesafe-system-one.lazy";
 import { createProvider, openAICompletionsApi } from "@earendil-works/pi-ai/compat";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
@@ -24,6 +23,7 @@ import { createApiKeyAuth, hasEnvApiKey } from "./auth.js";
 import { loadConfig } from "./config.js";
 import { discoverModels, getDiscoveryState, recordDiscoveryError } from "./discovery.js";
 import { buildDecisionModels } from "./metadata.js";
+import { systemOneClassifierApi } from "./systemone.js";
 import type { ChatModel } from "./types.js";
 import { type IsisllmConfig, type ModelSource, PROVIDER_ID, PROVIDER_NAME } from "./types.js";
 
@@ -259,7 +259,7 @@ export default async function (pi: ExtensionAPI): Promise<void> {
     // they are what the platform curates, not what happens to be serving today.
     models: [...seed, ...decisionModels],
     api: openAICompletionsApi(),
-    classifiers: { "typesafe-system-one": typesafeSystemOneApi() },
+    classifiers: { "typesafe-system-one": systemOneClassifierApi() },
     fetchModels: async (context) => {
       const credential = context.credential;
       const storedApiKey = credential?.type === "api_key" ? credential.key : undefined;
